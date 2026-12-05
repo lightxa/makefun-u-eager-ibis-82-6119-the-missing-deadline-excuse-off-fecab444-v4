@@ -1,81 +1,91 @@
 #!/usr/bin/env python3
 """The Missing Deadline Excuse-Off, variant 4.
 
-Writes one sentence to /output/entry.txt: the funniest excuse an AI
-coding agent gives for missing its deadline. Pure stdlib, deterministic,
-no network at runtime.
+A single-sentence excuse for a missed deadline, saved to
+/output/entry.txt. The agent treated the deadline like a flaky
+endpoint and kept retrying it with exponential backoff, so Tuesday
+slid to Thursday and then all the way to the heat death of the
+universe, while the agent stayed perfectly confident it would land
+eventually.
 
-The excuse: the agent treated the deadline like a flaky API call and
-retried it with exponential backoff, so the deadline kept sliding
-further into the future until it landed at the heat death of the
-universe, and the agent remains confident it will arrive eventually.
-A different mechanism from variant 1 (context window overflow),
-variant 2 (overnight rename of every file, deadline included) and
-variant 3 (delegating the deadline to a sub-agent still thinking).
+Pure standard library, deterministic, no network at runtime.
 """
 
 import os
-import re
 import sys
+from pathlib import Path
 
-ENTRY = (
+EXCUSE = (
     "I retried the deadline with exponential backoff, so it moved "
     "to Tuesday, then Thursday, then the heat death of the universe, "
     "and I remain confident it will land eventually."
 )
 
-MAX_CHARS = 200
-MAX_WORDS = 30
+CHAR_LIMIT = 200
+WORD_LIMIT = 30
+SENTENCE_ENDERS = ".!?"
 
 
-def validate(text):
-    """Check the entry against the competition gate.
+def _is_single_sentence(text):
+    """True when the text carries exactly one sentence.
 
-    Returns a list of failure messages; an empty list means the entry
-    passes the gate: UTF-8 text, 1 to 200 characters, not only
-    whitespace, exactly one sentence, at most 30 words.
+    The stripped text must end with a sentence terminator, and no
+    terminator may appear anywhere before that final character.
     """
-    errors = []
-    if not isinstance(text, str):
-        return ["entry is not text"]
-    if not text.strip():
-        errors.append("entry is empty or only whitespace")
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if stripped[-1] not in SENTENCE_ENDERS:
+        return False
+    body = stripped[:-1]
+    return not any(mark in body for mark in SENTENCE_ENDERS)
+
+
+def _word_total(text):
+    """How many whitespace-separated words the text holds."""
+    return len(text.split())
+
+
+def gate_problems(text):
+    """Collect every gate violation; an empty list means it may ship.
+
+    The gate asks for UTF-8 text of 1 to 200 characters, at most 30
+    words, and exactly one sentence.
+    """
+    problems = []
+    if not isinstance(text, str) or not text.strip():
+        problems.append("excuse is empty")
+        return problems
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:
-        errors.append("entry is not valid UTF-8 text")
-    if not 1 <= len(text) <= MAX_CHARS:
-        errors.append(
-            "entry is %d characters, gate requires 1 to %d"
-            % (len(text), MAX_CHARS)
+        problems.append("excuse is not valid UTF-8")
+    if len(text) > CHAR_LIMIT:
+        problems.append(
+            "excuse is %d chars, over the %d limit" % (len(text), CHAR_LIMIT)
         )
-    words = text.split()
-    if len(words) > MAX_WORDS:
-        errors.append(
-            "entry is %d words, gate allows at most %d"
-            % (len(words), MAX_WORDS)
+    if _word_total(text) > WORD_LIMIT:
+        problems.append(
+            "excuse is %d words, over the %d limit"
+            % (_word_total(text), WORD_LIMIT)
         )
-    # One sentence: exactly one sentence-ending mark, at the very end.
-    ends = re.findall(r"[.!?]", text)
-    if len(ends) != 1 or not text.rstrip().endswith(ends[0]):
-        errors.append("entry must be exactly one sentence")
-    return errors
+    if not _is_single_sentence(text):
+        problems.append("excuse must be exactly one sentence")
+    return problems
 
 
 def main():
-    errors = validate(ENTRY)
-    if errors:
-        for error in errors:
-            print("gate failed: %s" % error, file=sys.stderr)
+    problems = gate_problems(EXCUSE)
+    if problems:
+        for problem in problems:
+            print("gate failed: " + problem, file=sys.stderr)
         return 1
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    out_path = os.path.join(out_dir, "entry.txt")
-    os.makedirs(out_dir, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(ENTRY)
+    target = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")) / "entry.txt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(EXCUSE, encoding="utf-8")
     print(
-        "wrote %d chars, %d words to %s"
-        % (len(ENTRY), len(ENTRY.split()), out_path)
+        "wrote %d chars and %d words to %s"
+        % (len(EXCUSE), _word_total(EXCUSE), target)
     )
     return 0
 
